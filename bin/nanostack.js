@@ -5,7 +5,7 @@
 
 const { execFileSync } = require('child_process');
 const { existsSync, readdirSync, statSync, readFileSync, realpathSync } = require('fs');
-const { join, resolve } = require('path');
+const { isAbsolute, join, resolve } = require('path');
 const os = require('os');
 
 // ─── Constants ─────────────────────────────────────────────
@@ -276,13 +276,7 @@ function hasName(file, name) {
 }
 
 // Inspect declarations as data. Doctor never runs a checkout's setup script.
-function inspectSkills(root, agents) {
-  const configPath = join(HOME, '.nanostack', 'setup.json');
-  let config = {};
-  if (existsSync(configPath)) {
-    const saved = JSON.parse(readFileSync(configPath, 'utf8'));
-    if (saved.source && sameFile(join(saved.source, 'setup'), join(root, 'setup'))) config = saved;
-  }
+function inspectSkills(root, agents, config) {
   const hosts = config.agents ?? agents.map(a => a.host);
   if (!Array.isArray(hosts) || !hosts.length || !hosts.every(h => AGENT_DEFS.some(a => a.host === h))) {
     throw new Error('No valid configured agents. Run setup again.');
@@ -325,11 +319,31 @@ function inspectSkills(root, agents) {
   return { found, missing };
 }
 
+// Manual Git installs can live outside the default directories. Only
+// doctor reads this path. Never use it to select a script to execute.
+function doctorInstallation() {
+  const file = join(HOME, '.nanostack', 'setup.json');
+  if (existsSync(file)) {
+    const config = JSON.parse(readFileSync(file, 'utf8'));
+    if (config && !config.local_install && typeof config.source === 'string' && isAbsolute(config.source)) {
+      return { path: config.source, config };
+    }
+    if (!config?.local_install) throw new Error('Invalid installation source');
+  }
+  return findInstallation();
+}
+
 function cmdDoctor() {
   console.log(`\nnanostack doctor v${VERSION}\n`);
 
   let issues = 0;
-  const installation = findInstallation();
+  let installation;
+  try {
+    installation = doctorInstallation();
+  } catch {
+    console.error('Cannot read Nanostack setup information. Check setup.json or run setup again.');
+    process.exit(1);
+  }
 
   // Installation
   console.log('Installation:');
@@ -366,7 +380,7 @@ function cmdDoctor() {
 
   console.log('\nSkills (files only):');
   try {
-    const { found, missing } = inspectSkills(installPath, agents);
+    const { found, missing } = inspectSkills(installPath, agents, installation.config ?? {});
     console.log('  Found: ' + found.join(', '));
     if (missing.length) {
       console.log('  Missing or mismatched: ' + missing.join(', '));

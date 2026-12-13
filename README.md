@@ -16,11 +16,13 @@ Open a new agent session and choose `nano-run` to set up your project. For a spe
 
 ```bash
 npx create-nanostack install   # Install or refresh without the CLI prompt
-npx create-nanostack update    # Update an existing checkout
+npx create-nanostack update    # Update a CLI installation
 npx create-nanostack doctor    # Check the installation without running setup
 ```
 
 `doctor` checks the skills declared by your installed version of Nanostack, including configured aliases. It reports missing or mismatched files and exits with a nonzero status when a check fails. Older installations can still use `think`, `feature` and `review`.
+
+For a manual Git installation, `doctor` reads the checkout location saved by setup. To update that installation, run `bin/upgrade.sh` from the checkout.
 
 The file check cannot tell whether an editor has loaded a skill. Use the agent's skill menu to confirm discovery. For project hooks, run `nano-doctor` in the agent. [Protection depends on the client](https://github.com/garagon/nanostack#what-enforces-on-which-agent).
 

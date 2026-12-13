@@ -163,3 +163,22 @@ test('a terminal needs explicit confirmation, with no changes on decline or EOF'
   assert.equal(result.status, 0, result.stderr);
   assert.equal(fs.existsSync(flag), true);
 });
+
+test('doctor follows a manually installed checkout but update never executes it', t => {
+  const { home, root, config, shared, run } = fixture(t, ['codex']);
+  const manual = join(home, 'tools', 'manual checkout');
+  fs.mkdirSync(join(home, 'tools'));
+  fs.renameSync(root, manual);
+  write(join(manual, 'bin', 'upgrade.sh'), 'touch should-not-run\n');
+  const source = join(manual, 'skills', 'nano-think');
+  skill(source, 'nano-think');
+  fs.symlinkSync(source, join(shared, 'nano-think'));
+  write(config, JSON.stringify({ source: manual, agents: ['codex'] }));
+  const diagnosis = run('doctor');
+  assert.equal(diagnosis.status, 0, diagnosis.stdout);
+  assert.match(diagnosis.stdout, /manual checkout/);
+  assert.equal(run('update').status, 1);
+  assert.equal(fs.existsSync(join(manual, 'should-not-run')), false);
+  write(config, '{');
+  assert.match(run('doctor').stderr, /Cannot read Nanostack setup information/);
+});
