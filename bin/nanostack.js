@@ -1,23 +1,11 @@
 #!/usr/bin/env node
 'use strict';
 
-/**
- * nanostack CLI — Installer for nanostack skills
- *
- * Security:
- * - Zero dependencies
- * - execFileSync only (no shell injection)
- * - Hardcoded repo URL (not user-configurable)
- * - Path validation before every file operation
- * - No eval, no require of downloaded code
- * - No credential handling
- * - No privilege escalation
- * - Repo integrity verification after clone
- */
+// Install from the Nanostack repository. Doctor reads files without running setup.
 
 const { execFileSync } = require('child_process');
-const { existsSync, readdirSync, statSync, readFileSync } = require('fs');
-const { join, resolve } = require('path');
+const { existsSync, readdirSync, statSync, readFileSync, realpathSync, readlinkSync, lstatSync } = require('fs');
+const { isAbsolute, join, resolve } = require('path');
 const os = require('os');
 
 // ─── Constants ─────────────────────────────────────────────
@@ -25,49 +13,40 @@ const REPO_URL = 'https://github.com/garagon/nanostack.git';
 const REPO_OWNER = 'garagon';
 const REPO_NAME = 'nanostack';
 const HOME = os.homedir();
-const VERSION = '1.0.1';
+// Do not clone into the directory where older Codex setup creates links.
+const SHARED_CHECKOUT = join(HOME, '.nanostack', REPO_NAME);
+const CLAUDE_CHECKOUT = join(HOME, '.claude', 'skills', REPO_NAME);
+const VERSION = require('../package.json').version;
 
 // Files that must exist in a valid nanostack clone
 const EXPECTED_FILES = ['SKILL.md', 'setup', 'ZEN.md', 'bin/save-artifact.sh'];
 
 // ─── Agent registry ────────────────────────────────────────
-// Each agent has a detection method and an install path.
-// The CLI is agent-agnostic — it detects what's available.
 const AGENT_DEFS = [
   {
     name: 'Claude Code',
     host: 'claude',
-    detect: () => existsSync(join(HOME, '.claude')) && statSync(join(HOME, '.claude')).isDirectory(),
-    skillsDir: () => join(HOME, '.claude', 'skills'),
-    installPath: () => join(HOME, '.claude', 'skills', REPO_NAME),
+    detect: () => commandExists('claude') || existsSync(join(HOME, '.claude')),
   },
   {
-    name: 'Codex',
+    name: 'OpenAI Codex',
     host: 'codex',
     detect: () => commandExists('codex'),
-    skillsDir: () => join(HOME, '.codex', 'skills'),
-    installPath: () => join(HOME, '.codex', 'skills', REPO_NAME),
   },
   {
     name: 'Cursor',
     host: 'cursor',
-    detect: () => commandExists('cursor') || existsSync(join(HOME, '.cursor')),
-    skillsDir: () => join(HOME, '.claude', 'skills'),
-    installPath: () => join(HOME, '.claude', 'skills', REPO_NAME),
+    detect: () => commandExists('cursor') || commandExists('cursor-agent') || existsSync(join(HOME, '.cursor')),
   },
   {
     name: 'OpenCode',
     host: 'opencode',
     detect: () => commandExists('opencode'),
-    skillsDir: () => join(HOME, '.agents', 'skills'),
-    installPath: () => join(HOME, '.agents', 'skills', REPO_NAME),
   },
   {
     name: 'Gemini CLI',
     host: 'gemini',
     detect: () => commandExists('gemini'),
-    skillsDir: () => join(HOME, '.claude', 'skills'),
-    installPath: () => join(HOME, '.claude', 'skills', REPO_NAME),
   },
 ];
 
@@ -75,7 +54,7 @@ const AGENT_DEFS = [
 
 function safeExec(cmd, args, opts = {}) {
   try {
-    return execFileSync(cmd, args, { encoding: 'utf8', timeout: 60000, ...opts });
+    return execFileSync(cmd, args, { encoding: 'utf8', stdio: 'pipe', timeout: 60000, ...opts });
   } catch {
     return null;
   }
@@ -100,23 +79,16 @@ function isValidPath(p) {
 // ─── Agent detection ───────────────────────────────────────
 
 function detectAgents() {
-  return AGENT_DEFS
-    .filter(a => a.detect())
-    .map(a => ({
-      name: a.name,
-      host: a.host,
-      skillsDir: a.skillsDir(),
-      installPath: a.installPath(),
-    }));
+  return AGENT_DEFS.filter(a => a.detect());
 }
 
 // Find the nanostack installation across all agent paths
 function findInstallation() {
-  const agents = detectAgents();
-  for (const agent of agents) {
-    if (agent.installPath && existsSync(agent.installPath)) {
-      return { path: agent.installPath, agent: agent.name };
-    }
+  // Retain real legacy checkouts, not link directories created by setup.
+  const candidates = [SHARED_CHECKOUT, CLAUDE_CHECKOUT,
+    join(HOME, '.codex', 'skills', REPO_NAME), join(HOME, '.agents', 'skills', REPO_NAME)];
+  for (const path of candidates) {
+    if (existsSync(join(path, '.git')) && !lstatSync(path).isSymbolicLink()) return { path };
   }
   return null;
 }
@@ -127,6 +99,13 @@ function verifyRepo(path) {
   if (!existsSync(path)) return { valid: false, reason: 'path does not exist' };
   if (!existsSync(join(path, '.git'))) return { valid: false, reason: 'not a git repository' };
 
+  for (const file of ['SKILL.md', 'AGENTS.md']) {
+    const target = join(path, file);
+    if (lstatSync(target, { throwIfNoEntry: false })?.isSymbolicLink() &&
+        resolve(path, readlinkSync(target)) === target) {
+      return { valid: false, reason: file + ' links to itself. See the legacy Codex recovery steps in the CLI README.' };
+    }
+  }
   for (const file of EXPECTED_FILES) {
     if (!existsSync(join(path, file))) {
       return { valid: false, reason: `missing expected file: ${file}` };
@@ -134,7 +113,7 @@ function verifyRepo(path) {
   }
 
   const remote = safeExec('git', ['-C', path, 'remote', 'get-url', 'origin']);
-  if (remote && !remote.trim().includes(REPO_OWNER + '/' + REPO_NAME)) {
+  if (!remote || !/^(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)garagon\/nanostack(?:\.git)?\/?$/i.test(remote.trim())) {
     return { valid: false, reason: `remote does not point to ${REPO_OWNER}/${REPO_NAME}` };
   }
 
@@ -151,22 +130,15 @@ function cmdInstall() {
   console.log('Detecting agents...');
   if (agents.length === 0) {
     console.log('  No supported agents found.');
-    console.log('  Supported: Claude Code, Cursor, Codex, OpenCode, Gemini CLI');
+    console.log('  Supported: Claude Code, Cursor, OpenAI Codex, OpenCode, Gemini CLI');
     process.exit(1);
   }
   agents.forEach(a => console.log(`  ${a.name} ✓`));
   console.log();
 
-  // Find agent with a skills directory for primary install
-  const primary = agents.find(a => a.installPath);
-  if (!primary) {
-    console.log('No agent with a skills directory detected.');
-    console.log(`Clone manually: git clone ${REPO_URL}`);
-    process.exit(1);
-  }
-
-  const installPath = primary.installPath;
-  if (!isValidPath(installPath)) {
+  const primary = agents.some(agent => agent.host === 'claude') ? CLAUDE_CHECKOUT : SHARED_CHECKOUT;
+  const installPath = findInstallation()?.path ?? primary;
+  if (!isValidPath(installPath) || lstatSync(installPath, { throwIfNoEntry: false })?.isSymbolicLink()) {
     console.error(`Error: unsafe install path: ${installPath}`);
     process.exit(1);
   }
@@ -186,7 +158,7 @@ function cmdInstall() {
     } else {
       console.error(`Error: ${installPath} exists but failed integrity check.`);
       console.error(`Reason: ${check.reason}`);
-      console.error('Remove it and try again.');
+      console.error('Inspect that directory before retrying.');
       process.exit(1);
     }
   } else {
@@ -230,13 +202,7 @@ function cmdInstall() {
     process.exit(1);
   }
 
-  // Install Gemini extension if detected
-  if (agents.find(a => a.host === 'gemini')) {
-    console.log('\nInstalling Gemini extension...');
-    const result = safeExec('gemini', ['extensions', 'install', REPO_URL, '--consent'], { timeout: 30000 });
-    console.log(result ? '  Gemini extension installed.' : '  Gemini extension already installed.');
-  }
-
+  // Each version of setup owns its host integrations, including Gemini.
   console.log('\nDone. Run /nano-run in your agent to get started.\n');
 }
 
@@ -247,7 +213,7 @@ function cmdUpdate() {
 
   const installation = findInstallation();
   if (!installation) {
-    console.log('Not installed. Run: npx nanostack install');
+    console.log('Not installed. Run: npx create-nanostack install');
     process.exit(1);
   }
 
@@ -277,35 +243,118 @@ function cmdUpdate() {
 
 // ─── doctor ────────────────────────────────────────────────
 
+function sameFile(a, b) {
+  try {
+    return statSync(a).isFile() && realpathSync(a) === realpathSync(b);
+  } catch {
+    return false;
+  }
+}
+
+// Only inspect the scalar name in the closed declaration, not the body.
+function hasName(file, name) {
+  try {
+    if (!statSync(file).isFile()) return false;
+    const header = readFileSync(file, 'utf8').match(/^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/);
+    if (!header) return false;
+    const fields = header[1].split(/\r?\n/).filter(line => line.startsWith('name:'));
+    return fields.length === 1 && /^name:[ \t]*(['"]?)([a-z0-9-]+)\1[ \t]*$/.exec(fields[0])?.[2] === name;
+  } catch {
+    return false;
+  }
+}
+
+// Inspect declarations as data. Doctor never runs a checkout's setup script.
+function inspectSkills(root, agents, config) {
+  const hosts = config.agents ?? agents.map(a => a.host);
+  if (!Array.isArray(hosts) || !hosts.length || !hosts.every(h => AGENT_DEFS.some(a => a.host === h))) {
+    throw new Error('No valid configured agents. Run setup again.');
+  }
+  const validName = name => typeof name === 'string' && name.length <= 64 && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(name);
+  // Older checkouts used a literal Bash array; their skills/ directory
+  // covered plugins only. Read that declaration without evaluating shell.
+  const old = readFileSync(join(root, 'setup'), 'utf8').match(/^SKILLS=\(([a-z0-9 -]+)\)$/m);
+  const catalog = old ? old[1].trim().split(/ +/) : readdirSync(join(root, 'skills')).filter(name => !name.startsWith('.')).sort();
+  if (!catalog.length || !catalog.every(validName) || new Set(catalog).size !== catalog.length) {
+    throw new Error('Missing or invalid skill catalog');
+  }
+  const legacyDirs = { nano: 'plan', 'nano-run': 'start', 'nano-help': 'help' };
+  const found = [];
+  const missing = [];
+  for (const name of catalog) {
+    const alias = config.renames?.[name] ?? name;
+    if (!validName(alias)) throw new Error('Invalid skill alias');
+    const source = old ? join(root, Object.hasOwn(legacyDirs, name) ? legacyDirs[name] : name)
+                       : join(root, 'skills', name);
+    const file = join(source, 'SKILL.md');
+    const targets = [];
+    if (hosts.includes('claude')) targets.push(join(HOME, '.claude', 'skills', alias));
+    if (old && hosts.includes('codex')) targets.push(join(HOME, '.codex', 'skills', 'nanostack-' + name));
+    if (!old && hosts.some(h => h !== 'claude')) targets.push(join(HOME, '.agents', 'skills', alias));
+    // For legacy rules/extension installs only the source can be checked.
+    const ready = hasName(file, name) && targets.every(dir => {
+      const installed = join(dir, 'SKILL.md');
+      if (alias === name || (old && dir.startsWith(join(HOME, '.codex', 'skills')))) {
+        return sameFile(installed, file);
+      }
+      if (!hasName(installed, alias)) return false;
+      const marker = join(dir, '.nanostack-source');
+      if (!old && (!existsSync(marker) ||
+          !sameFile(join(readFileSync(marker, 'utf8').trim(), 'SKILL.md'), file))) return false;
+      return true;
+    });
+    (ready ? found : missing).push(alias);
+  }
+  return { found, missing };
+}
+
+// Manual Git installs can live outside the default directories. Only
+// doctor reads this path. Never use it to select a script to execute.
+function doctorInstallation() {
+  const file = join(HOME, '.nanostack', 'setup.json');
+  if (existsSync(file)) {
+    const config = JSON.parse(readFileSync(file, 'utf8'));
+    if (config && !config.local_install && typeof config.source === 'string' && isAbsolute(config.source)) {
+      return { path: config.source, config };
+    }
+    if (!config?.local_install) throw new Error('Invalid installation source');
+  }
+  return findInstallation();
+}
+
 function cmdDoctor() {
   console.log(`\nnanostack doctor v${VERSION}\n`);
 
   let issues = 0;
-  const installation = findInstallation();
+  let installation;
+  try {
+    installation = doctorInstallation();
+  } catch {
+    console.error('Cannot read Nanostack setup information. Check setup.json or run setup again.');
+    process.exit(1);
+  }
 
   // Installation
   console.log('Installation:');
   if (!installation) {
-    console.log('  Not installed. Run: npx nanostack install');
+    console.log('  Not installed. Run: npx create-nanostack install');
     process.exit(1);
   }
 
   const installPath = installation.path;
   const check = verifyRepo(installPath);
   console.log(`  Path: ${installPath}`);
-  console.log(`  Agent: ${installation.agent}`);
   console.log(`  Integrity: ${check.valid ? '✓' : '✗ ' + check.reason}`);
-  if (!check.valid) issues++;
+  if (!check.valid) process.exit(1);
 
   const ver = safeExec('git', ['-C', installPath, 'describe', '--tags', '--always']);
   if (ver) console.log(`  Version: ${ver.trim()}`);
 
-  safeExec('git', ['-C', installPath, 'fetch', '--dry-run'], { timeout: 10000 });
   const behind = safeExec('git', ['-C', installPath, 'rev-list', '--count', 'HEAD..@{u}']);
   if (behind && parseInt(behind.trim()) > 0) {
-    console.log(`  Updates: ${behind.trim()} commits behind. Run: npx nanostack update`);
+    console.log(`  Updates: ${behind.trim()} commits behind. Run: npx create-nanostack update`);
   } else if (behind) {
-    console.log('  Updates: up to date');
+    console.log('  Updates: current with last fetched revision');
   }
 
   // Agents
@@ -318,28 +367,16 @@ function cmdDoctor() {
     agents.forEach(a => console.log(`  ${a.name} ✓`));
   }
 
-  // Skills (check across all agent skill directories)
-  console.log('\nSkills:');
-  const skills = ['think', 'nano', 'review', 'qa', 'security', 'ship', 'guard', 'conductor', 'compound', 'feature', 'nano-run', 'nano-help'];
-  const found = [];
-  const missing = [];
-
-  for (const skill of skills) {
-    let exists = false;
-    for (const agent of agents) {
-      if (agent.skillsDir && existsSync(join(agent.skillsDir, skill))) {
-        exists = true;
-        break;
-      }
+  console.log('\nSkills (files only):');
+  try {
+    const { found, missing } = inspectSkills(installPath, agents, installation.config ?? {});
+    console.log('  Found: ' + found.join(', '));
+    if (missing.length) {
+      console.log('  Missing or mismatched: ' + missing.join(', '));
+      issues++;
     }
-    (exists ? found : missing).push(skill);
-  }
-
-  for (let i = 0; i < found.length; i += 4) {
-    console.log(`  ${found.slice(i, i + 4).map(s => '/' + s + ' ✓').join('  ')}`);
-  }
-  if (missing.length > 0) {
-    console.log(`  Missing: ${missing.map(s => '/' + s).join(', ')}`);
+  } catch (error) {
+    console.log('  Cannot verify installed skills: ' + error.message);
     issues++;
   }
 
@@ -364,31 +401,50 @@ function cmdDoctor() {
 
 // ─── dispatch ──────────────────────────────────────────────
 
-const cmd = process.argv[2];
-
-switch (cmd) {
-  case 'install': cmdInstall(); break;
-  case 'update':  cmdUpdate(); break;
-  case 'doctor':  cmdDoctor(); break;
-  case '-v': case '--version':
-    console.log(`nanostack v${VERSION}`);
-    break;
-  case '-h': case '--help': case undefined:
-    console.log(`
+function printHelp() {
+  console.log(`
 nanostack v${VERSION}
 
-Usage: npx nanostack <command>
+Usage: npx create-nanostack [command]
+
+With no command, ask before installing in a terminal or show this help in scripts.
 
 Commands:
-  install   Detect agents, install skills, run setup
-  update    Pull latest version
-  doctor    Diagnose installation
+  install   Install or refresh skills without prompting
+  update    Update an existing installation
+  doctor    Check the installed files
 
 https://nanostack.sh
 `);
+}
+
+function offerInstall() {
+  if (!process.stdin.isTTY || !process.stdout.isTTY) return printHelp();
+
+  const readline = require('node:readline');
+  const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+  const action = findInstallation() ? 'Update and refresh' : 'Install';
+  rl.on('SIGINT', () => rl.close());
+  rl.question(`${action} Nanostack skills for detected coding agents? [y/N] `, answer => {
+    rl.close();
+    if (/^y(?:es)?$/i.test(answer.trim())) cmdInstall();
+    else console.log('No changes made.');
+  });
+}
+
+const cmd = process.argv[2];
+
+switch (cmd) {
+  case undefined:  offerInstall(); break;
+  case 'install':  cmdInstall(); break;
+  case 'update':   cmdUpdate(); break;
+  case 'doctor':   cmdDoctor(); break;
+  case '-v': case '--version':
+    console.log(`nanostack v${VERSION}`);
     break;
+  case '-h': case '--help': printHelp(); break;
   default:
     console.error(`Unknown command: ${cmd}`);
-    console.error('Run: npx nanostack --help');
+    console.error('Run: npx create-nanostack --help');
     process.exit(1);
 }
