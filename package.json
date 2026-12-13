@@ -5,6 +5,9 @@
   "bin": {
     "nanostack": "./bin/nanostack.js"
   },
+  "scripts": {
+    "test": "node --test"
+  },
   "engines": {
     "node": ">=18"
   },

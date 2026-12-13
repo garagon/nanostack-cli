@@ -1,69 +1,33 @@
-<h1 align="center">nanostack</h1>
-<p align="center">
-  One command. Full engineering team.<br>
-  Turns your AI agent into an engineering team that challenges scope, plans, reviews, tests, audits and ships.
-</p>
+# create-nanostack
 
-<p align="center">
-  <a href="https://nanostack.sh">nanostack.sh</a> · <a href="https://github.com/garagon/nanostack">GitHub</a> · <a href="https://github.com/garagon/nanostack/blob/main/LICENSE">Apache 2.0</a>
-</p>
+Install [Nanostack](https://github.com/garagon/nanostack) skills for Claude Code, Cursor, OpenAI Codex, OpenCode and Gemini CLI.
 
----
-
-## Install
+## Get started
 
 ```bash
 npx create-nanostack
 ```
 
-Detects your AI coding agents, installs everything, runs setup. Then open your agent and type `/nano-run` to configure your project.
+In a terminal, the CLI asks before installing or refreshing skills for the agents it detects. Enter or `n` leaves your installation alone. Without an interactive terminal, this command prints help.
 
-## What you get
-
-A sprint workflow that runs inside your agent:
-
-```
-/think → /nano → build → /review → /qa → /security → /ship
-```
-
-Each step is a skill. Each skill saves an artifact. The next skill reads it. Nothing falls through the cracks.
-
-| Skill | What it does |
-|-------|-------------|
-| `/think` | Challenges the scope before building. Three thinking modes. |
-| `/nano` | Plans the implementation. Files, steps, risks. |
-| `/review` | Two-pass code review. Scope drift detection. |
-| `/qa` | Tests it. Browser, API, CLI, or debug. |
-| `/security` | OWASP Top 10 + STRIDE audit. Graded A-F. |
-| `/ship` | Creates PR, verifies CI, generates sprint journal. |
-
-Plus `/feature` for incremental work, `/guard` for safety, `/compound` for knowledge capture, and `/conductor` for parallel sprints.
-
-Run `/think --autopilot` and the agent runs the full sprint automatically. Or go step by step.
-
-## Supported agents
-
-Works with [Claude Code](https://docs.anthropic.com/en/docs/claude-code), [Cursor](https://www.cursor.com), [Codex](https://openai.com/index/introducing-codex), [OpenCode](https://github.com/opencode-ai/opencode), [Gemini CLI](https://github.com/google-gemini/gemini-cli), [Amp](https://ampcode.com), [Cline](https://cline.bot), and [Antigravity](https://antigravity.dev).
+Open a new agent session and choose `nano-run` to set up your project. For a specific task, use `nano-think` to refine an idea, `nano-feature` to implement a change, or `nano-review` to review a diff. Your client may show a slash command or a name like `nanostack:nano-review`.
 
 ## Commands
 
 ```bash
-npx create-nanostack   # detect agents, install skills, run setup
-npx create-nanostack update    # pull latest version
-npx create-nanostack doctor    # diagnose installation
+npx create-nanostack install   # Install or refresh without the CLI prompt
+npx create-nanostack update    # Update an existing checkout
+npx create-nanostack doctor    # Check the installation without running setup
 ```
+
+`doctor` checks the skills declared by your installed version of Nanostack, including configured aliases. It reports missing or mismatched files and exits with a nonzero status when a check fails. Older installations can still use `think`, `feature` and `review`.
+
+The file check cannot tell whether an editor has loaded a skill. Use the agent's skill menu to confirm discovery. For project hooks, run `nano-doctor` in the agent. [Protection depends on the client](https://github.com/garagon/nanostack#what-enforces-on-which-agent).
 
 ## Requirements
 
-- macOS, Linux, or Windows (Git Bash / WSL)
-- Node.js 18+
-- git
-- [jq](https://jqlang.github.io/jq/)
-
-## Security
-
-Zero dependencies. All shell execution uses `execFileSync` (no shell injection). Repository URL hardcoded to `github.com/garagon/nanostack`. Cloned repos verified against expected file signatures. No `eval`, no dynamic `require`, no credential handling.
+Node.js 18 or later, Git, Bash and [jq](https://jqlang.github.io/jq/). Use macOS, Linux or WSL.
 
 ## License
 
-Apache 2.0
+[Apache 2.0](LICENSE)
