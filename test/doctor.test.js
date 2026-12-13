@@ -182,3 +182,34 @@ test('doctor follows a manually installed checkout but update never executes it'
   write(config, '{');
   assert.match(run('doctor').stderr, /Cannot read Nanostack setup information/);
 });
+
+test('legacy self-links are reported and left untouched', t => {
+  const { run, root } = fixture(t);
+  const file = join(root, 'SKILL.md');
+  fs.unlinkSync(file);
+  fs.symlinkSync(file, file);
+  const result = run('doctor');
+  assert.equal(result.status, 1);
+  assert.match(result.stdout, /SKILL\.md links to itself/);
+  assert.equal(fs.readlinkSync(file), file);
+});
+
+test('a fresh Codex-only install separates the checkout from the skills directory', t => {
+  const { home, run } = fixture(t);
+  fs.renameSync(join(home, '.claude'), join(home, 'unused'));
+  write(join(home, 'bin', 'codex'), '#!/bin/sh\nexit 0\n');
+  write(join(home, 'bin', 'git'), `#!/bin/sh
+if [ "$1" = clone ]; then
+  mkdir -p "$3/.git" "$3/bin"
+  touch "$3/SKILL.md" "$3/ZEN.md" "$3/bin/save-artifact.sh"
+  echo 'pwd > "$HOME/location"' > "$3/setup"
+elif [ "$3" = remote ]; then
+  echo https://github.com/garagon/nanostack.git
+fi
+`);
+  const result = run('install');
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(fs.realpathSync(fs.readFileSync(join(home, 'location'), 'utf8').trim()),
+    fs.realpathSync(join(home, '.nanostack', 'nanostack')));
+  assert.equal(fs.existsSync(join(home, '.claude')), false);
+});

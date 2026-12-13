@@ -4,7 +4,7 @@
 // Install from the Nanostack repository. Doctor reads files without running setup.
 
 const { execFileSync } = require('child_process');
-const { existsSync, readdirSync, statSync, readFileSync, realpathSync } = require('fs');
+const { existsSync, readdirSync, statSync, readFileSync, realpathSync, readlinkSync, lstatSync } = require('fs');
 const { isAbsolute, join, resolve } = require('path');
 const os = require('os');
 
@@ -13,44 +13,40 @@ const REPO_URL = 'https://github.com/garagon/nanostack.git';
 const REPO_OWNER = 'garagon';
 const REPO_NAME = 'nanostack';
 const HOME = os.homedir();
+// Do not clone into the directory where older Codex setup creates links.
+const SHARED_CHECKOUT = join(HOME, '.nanostack', REPO_NAME);
+const CLAUDE_CHECKOUT = join(HOME, '.claude', 'skills', REPO_NAME);
 const VERSION = require('../package.json').version;
 
 // Files that must exist in a valid nanostack clone
 const EXPECTED_FILES = ['SKILL.md', 'setup', 'ZEN.md', 'bin/save-artifact.sh'];
 
 // ─── Agent registry ────────────────────────────────────────
-// Each agent has a detection method and an install path.
-// The CLI is agent-agnostic — it detects what's available.
 const AGENT_DEFS = [
   {
     name: 'Claude Code',
     host: 'claude',
     detect: () => commandExists('claude') || existsSync(join(HOME, '.claude')),
-    installPath: () => join(HOME, '.claude', 'skills', REPO_NAME),
   },
   {
     name: 'OpenAI Codex',
     host: 'codex',
     detect: () => commandExists('codex'),
-    installPath: () => join(HOME, '.codex', 'skills', REPO_NAME),
   },
   {
     name: 'Cursor',
     host: 'cursor',
     detect: () => commandExists('cursor') || commandExists('cursor-agent') || existsSync(join(HOME, '.cursor')),
-    installPath: () => join(HOME, '.claude', 'skills', REPO_NAME),
   },
   {
     name: 'OpenCode',
     host: 'opencode',
     detect: () => commandExists('opencode'),
-    installPath: () => join(HOME, '.agents', 'skills', REPO_NAME),
   },
   {
     name: 'Gemini CLI',
     host: 'gemini',
     detect: () => commandExists('gemini'),
-    installPath: () => join(HOME, '.claude', 'skills', REPO_NAME),
   },
 ];
 
@@ -83,23 +79,16 @@ function isValidPath(p) {
 // ─── Agent detection ───────────────────────────────────────
 
 function detectAgents() {
-  return AGENT_DEFS
-    .filter(a => a.detect())
-    .map(a => ({
-      name: a.name,
-      host: a.host,
-      installPath: a.installPath(),
-    }));
+  return AGENT_DEFS.filter(a => a.detect());
 }
 
 // Find the nanostack installation across all agent paths
 function findInstallation() {
-  const agents = detectAgents();
-  // Older installations left a small link directory where another host
-  // would put the full checkout. Prefer the checkout, not that directory.
-  const candidates = new Set([...agents.map(a => a.installPath), ...AGENT_DEFS.map(a => a.installPath())]);
+  // Retain real legacy checkouts, not link directories created by setup.
+  const candidates = [SHARED_CHECKOUT, CLAUDE_CHECKOUT,
+    join(HOME, '.codex', 'skills', REPO_NAME), join(HOME, '.agents', 'skills', REPO_NAME)];
   for (const path of candidates) {
-    if (existsSync(join(path, '.git'))) return { path };
+    if (existsSync(join(path, '.git')) && !lstatSync(path).isSymbolicLink()) return { path };
   }
   return null;
 }
@@ -110,6 +99,13 @@ function verifyRepo(path) {
   if (!existsSync(path)) return { valid: false, reason: 'path does not exist' };
   if (!existsSync(join(path, '.git'))) return { valid: false, reason: 'not a git repository' };
 
+  for (const file of ['SKILL.md', 'AGENTS.md']) {
+    const target = join(path, file);
+    if (lstatSync(target, { throwIfNoEntry: false })?.isSymbolicLink() &&
+        resolve(path, readlinkSync(target)) === target) {
+      return { valid: false, reason: file + ' links to itself. See the legacy Codex recovery steps in the CLI README.' };
+    }
+  }
   for (const file of EXPECTED_FILES) {
     if (!existsSync(join(path, file))) {
       return { valid: false, reason: `missing expected file: ${file}` };
@@ -140,16 +136,9 @@ function cmdInstall() {
   agents.forEach(a => console.log(`  ${a.name} ✓`));
   console.log();
 
-  // Find agent with a skills directory for primary install
-  const primary = agents.find(a => a.installPath);
-  if (!primary) {
-    console.log('No agent with a skills directory detected.');
-    console.log(`Clone manually: git clone ${REPO_URL}`);
-    process.exit(1);
-  }
-
-  const installPath = findInstallation()?.path ?? primary.installPath;
-  if (!isValidPath(installPath)) {
+  const primary = agents.some(agent => agent.host === 'claude') ? CLAUDE_CHECKOUT : SHARED_CHECKOUT;
+  const installPath = findInstallation()?.path ?? primary;
+  if (!isValidPath(installPath) || lstatSync(installPath, { throwIfNoEntry: false })?.isSymbolicLink()) {
     console.error(`Error: unsafe install path: ${installPath}`);
     process.exit(1);
   }

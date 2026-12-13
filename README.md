@@ -26,6 +26,12 @@ For a manual Git installation, `doctor` reads the checkout location saved by set
 
 The file check cannot tell whether an editor has loaded a skill. Use the agent's skill menu to confirm discovery. For project hooks, run `nano-doctor` in the agent. [Protection depends on the client](https://github.com/garagon/nanostack#what-enforces-on-which-agent).
 
+## Legacy Codex recovery
+
+If `doctor` reports that `SKILL.md` or `AGENTS.md` links to itself, an older Codex-only install used the same folder for the checkout and the links. The CLI leaves your files alone.
+
+In that checkout, inspect `git status --short` and `ls -l AGENTS.md SKILL.md`. Back up your work. Only if those files are self-referencing links with no work to keep, restore the affected links from the checked-in files. For example, if both are affected, use `git restore --worktree -- AGENTS.md SKILL.md`. Retry the update, then run `doctor`.
+
 ## Requirements
 
 Node.js 18 or later, Git, Bash and [jq](https://jqlang.github.io/jq/). Use macOS, Linux or WSL.
