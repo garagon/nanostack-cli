@@ -8,7 +8,9 @@ Install [Nanostack](https://github.com/garagon/nanostack) skills for Claude Code
 npx create-nanostack
 ```
 
-In a terminal, the CLI asks before installing or refreshing skills for the agents it detects. Enter or `n` leaves your installation alone. Without an interactive terminal, this command prints help.
+Type `y` at the Nanostack prompt to install or refresh skills for the agents it detects. Press Enter to cancel. If input or output is redirected, the CLI prints help without installing.
+
+If npm first asks to download `create-nanostack`, that prompt is separate from installing the skills.
 
 Open a new agent session and choose `nano-run` to set up your project. For a specific task, use `nano-think` to refine an idea, `nano-feature` to implement a change, or `nano-review` to review a diff. Your client may show a slash command or a name like `nanostack:nano-review`.
 
